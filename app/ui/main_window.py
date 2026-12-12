@@ -1,0 +1,345 @@
+"""Main ColorMix Lab window: manual Lab input, mix controls and a*-b* plot."""
+from __future__ import annotations
+
+from PySide6.QtCore import Qt, QStandardPaths
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtWidgets import (
+    QMainWindow, QWidget, QLabel, QPushButton, QVBoxLayout, QHBoxLayout,
+    QGridLayout, QGroupBox, QDoubleSpinBox, QSlider, QSpinBox, QMessageBox,
+    QFrame, QTabWidget, QComboBox
+)
+
+from app.core.conversions import lab_to_srgb, rgb_to_cmyk
+from app.core.mixing import mix_lab
+from app.core.delta_e import delta_e_2000
+from app.core.color_analysis import analyze_change
+from app.ui.color_swatch import ColorSwatch
+from app.ui.lab_plot import LabPlot
+from app.ui.lab_3d_plot import Lab3DPlot
+from app.ui.color_library_dialog import ColorLibraryDialog
+from app.core.color_library import load_json, save_json
+from pathlib import Path
+import numpy as np
+import colour
+
+
+class LabInput(QGroupBox):
+    """Three editable Lab coordinates."""
+    def __init__(self, title: str, values, parent=None):
+        super().__init__(title, parent)
+        layout = QGridLayout(self)
+        self.fields = []
+        for row, (name, value, low, high) in enumerate((
+            ("L*", values[0], 0.0, 100.0),
+            ("a*", values[1], -160.0, 160.0),
+            ("b*", values[2], -160.0, 160.0),
+        )):
+            layout.addWidget(QLabel(name), row, 0)
+            spin = QDoubleSpinBox()
+            spin.setRange(low, high)
+            spin.setDecimals(2)
+            spin.setSingleStep(0.5)
+            spin.setKeyboardTracking(False)
+            spin.setValue(value)
+            spin.setMinimumWidth(105)
+            layout.addWidget(spin, row, 1)
+            self.fields.append(spin)
+
+    def value(self):
+        return tuple(field.value() for field in self.fields)
+
+    def connect_changed(self, callback):
+        for field in self.fields:
+            field.valueChanged.connect(callback)
+
+
+class MainWindow(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("ColorMix Lab")
+        self.resize(1120, 760)
+        self.setMinimumSize(900, 650)
+
+        # Example values are explicitly generic working examples, not Pantone data.
+        self.conditions = QComboBox()
+        self.conditions.addItem("D50 / 2° (стандартный режим)", ("D50", "2"))
+        self.conditions.addItem("D65 / 10°", ("D65", "10"))
+        self.base_input = LabInput("Исходный цвет · Lab", (48.2, 32.0, 18.0))
+        self.added_input = LabInput("Добавляемый цвет · Lab", (65.0, -18.0, 42.0))
+        self.base_swatch = ColorSwatch("Исходный")
+        self.added_swatch = ColorSwatch("Добавляемый")
+        self.result_swatch = ColorSwatch("Результат")
+        self.nearest_swatches = [ColorSwatch(f"Ближайший {i}") for i in range(1, 4)]
+        self._library_lab = np.empty((0, 3), dtype=float)
+
+        self.proportion_slider = QSlider(Qt.Orientation.Horizontal)
+        self.proportion_slider.setRange(0, 500)  # 0.0–50.0%, 0.1% increments
+        self.proportion_slider.setSingleStep(1)
+        self.proportion_slider.setPageStep(10)
+        self.proportion_spin = QDoubleSpinBox()
+        self.proportion_spin.setRange(0.0, 100.0)
+        self.proportion_spin.setDecimals(1)
+        self.proportion_spin.setSuffix(" %")
+        self.proportion_spin.setSingleStep(0.1)
+        self.proportion_spin.setValue(10.0)
+        self.proportion_spin.setKeyboardTracking(False)
+        self.mix_warning = QLabel(
+            "Математическая интерполяция Lab; не моделирует физическое смешение пигментов."
+        )
+        self.mix_warning.setWordWrap(True)
+        self.mix_warning.setStyleSheet("color: #555;")
+        self.delta_label = QLabel("ΔL* —   Δa* —   Δb* —")
+        self.delta_e_label = QLabel("ΔE00 —")
+        self.chroma_label = QLabel("C*ab —")
+        self.hue_label = QLabel("h°ab —")
+        self.cmyk_label = QLabel("CMYK результата —")
+        self.gamut_label = QLabel("")
+        self.nearest_label = QLabel("3 ближайших цвета библиотеки: —")
+        self.nearest_label.setWordWrap(True)
+        self.gamut_label.setWordWrap(True)
+        self.gamut_label.setStyleSheet("color: #9b4b00;")
+        self.plot = LabPlot()
+        self.plot_3d = Lab3DPlot()
+        self.plot_tabs = QTabWidget()
+        self.plot_tabs.addTab(self.plot, "Плоскость a*–b*")
+        self.plot_tabs.addTab(self.plot_3d, "Пространство 3D Lab")
+        data_dir = Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppDataLocation))
+        data_dir.mkdir(parents=True, exist_ok=True)
+        self.library_path = data_dir / "colors.json"
+        try:
+            self.color_library = load_json(self.library_path) if self.library_path.exists() else []
+        except ValueError:
+            self.color_library = []
+
+        root = QWidget()
+        outer = QVBoxLayout(root)
+        header = QHBoxLayout()
+        title = QLabel("ColorMix Lab")
+        title.setStyleSheet("font-size: 22px; font-weight: 600;")
+        subtitle = QLabel("Приблизительное смешение в CIE Lab")
+        subtitle.setStyleSheet("color: #666;")
+        header.addWidget(title)
+        header.addSpacing(12)
+        header.addWidget(subtitle)
+        header.addStretch()
+        library_button = QPushButton("Библиотека цветов…")
+        library_button.clicked.connect(self.open_color_library)
+        header.addWidget(library_button)
+        header.addWidget(QLabel("Условия:"))
+        header.addWidget(self.conditions)
+        outer.addLayout(header)
+
+        inputs_row = QHBoxLayout()
+        inputs_row.addWidget(self.base_input)
+        inputs_row.addWidget(self.added_input)
+        controls = QGroupBox("Доля добавления")
+        control_layout = QVBoxLayout(controls)
+        control_layout.addWidget(QLabel("Ползунок: 0–50%"))
+        control_layout.addWidget(self.proportion_slider)
+        exact_row = QHBoxLayout()
+        exact_row.addWidget(QLabel("Точное значение:"))
+        exact_row.addWidget(self.proportion_spin)
+        control_layout.addLayout(exact_row)
+        control_layout.addWidget(self.mix_warning)
+        inputs_row.addWidget(controls)
+        outer.addLayout(inputs_row)
+
+        swatches = QHBoxLayout()
+        swatches.addWidget(self.base_swatch)
+        swatches.addWidget(self.added_swatch)
+        nearest_box = QGroupBox("Ближайшие цвета библиотеки")
+        nearest_layout = QHBoxLayout(nearest_box)
+        nearest_layout.setContentsMargins(4, 4, 4, 4)
+        nearest_layout.setSpacing(4)
+        for swatch in self.nearest_swatches:
+            swatch.setMinimumWidth(112)
+            nearest_layout.addWidget(swatch)
+        swatches.addWidget(nearest_box, 2)
+        swatches.addWidget(self.result_swatch)
+        outer.addLayout(swatches)
+
+        lower = QHBoxLayout()
+        lower.addWidget(self.plot_tabs, 3)
+        results_box = QGroupBox("Изменение относительно исходного цвета")
+        results_layout = QVBoxLayout(results_box)
+        self.delta_label.setStyleSheet("font-size: 15px; font-weight: 600;")
+        self.delta_e_label.setStyleSheet("font-size: 16px; font-weight: 600;")
+        results_layout.addWidget(self.delta_label)
+        results_layout.addWidget(self.delta_e_label)
+        results_layout.addWidget(self.chroma_label)
+        results_layout.addWidget(self.hue_label)
+        results_layout.addWidget(self.cmyk_label)
+        cmyk_note = QLabel("* CMYK вычислен из экранного sRGB без ICC-профиля; для печатной краски это ориентир, не производственная рецептура.")
+        cmyk_note.setWordWrap(True)
+        cmyk_note.setStyleSheet("color: #666; font-size: 11px;")
+        results_layout.addWidget(cmyk_note)
+        results_layout.addWidget(self.gamut_label)
+        results_layout.addWidget(self.nearest_label)
+        copy_hex = QPushButton("Копировать HEX результата")
+        copy_rgb = QPushButton("Копировать RGB результата")
+        copy_hex.clicked.connect(self.copy_hex)
+        copy_rgb.clicked.connect(self.copy_rgb)
+        results_layout.addWidget(copy_hex)
+        results_layout.addWidget(copy_rgb)
+        results_layout.addStretch()
+        lower.addWidget(results_box, 1)
+        outer.addLayout(lower, 1)
+
+        self.setCentralWidget(root)
+        self.base_input.connect_changed(self.recalculate)
+        self.added_input.connect_changed(self.recalculate)
+        self.conditions.currentIndexChanged.connect(self.recalculate)
+        self.proportion_slider.valueChanged.connect(self._slider_changed)
+        self.proportion_spin.valueChanged.connect(self._spin_changed)
+        self._last_result_display = None
+        self._refresh_library_cache()
+        self.recalculate()
+
+    def _slider_changed(self, value: int):
+        self.proportion_spin.blockSignals(True)
+        self.proportion_spin.setValue(value / 10.0)
+        self.proportion_spin.blockSignals(False)
+        self.recalculate()
+
+    def _spin_changed(self, value: float):
+        self.proportion_slider.blockSignals(True)
+        self.proportion_slider.setValue(round(min(value, 50.0) * 10))
+        self.proportion_slider.blockSignals(False)
+        self.recalculate()
+
+    def recalculate(self, *_):
+        try:
+            base = self.base_input.value()
+            added = self.added_input.value()
+            p = self.proportion_spin.value() / 100.0
+            result = mix_lab(base, added, p)
+            illuminant, observer = self.conditions.currentData()
+            base_display = lab_to_srgb(base, illuminant, observer)
+            added_display = lab_to_srgb(added, illuminant, observer)
+            result_display = lab_to_srgb(result, illuminant, observer)
+            analysis = analyze_change(base, result)
+            delta = (analysis["delta_L"], analysis["delta_a"], analysis["delta_b"])
+            de = delta_e_2000(base, result)
+
+            cmyk_base = rgb_to_cmyk(base_display["rgb"])
+            cmyk_added = rgb_to_cmyk(added_display["rgb"])
+            cmyk_result = rgb_to_cmyk(result_display["rgb"])
+            self.base_swatch.set_color(base, base_display, cmyk_base)
+            self.added_swatch.set_color(added, added_display, cmyk_added)
+            self.result_swatch.set_color(result, result_display, cmyk_result)
+            self.delta_label.setText(
+                f"ΔL* {delta[0]:+.2f}   Δa* {delta[1]:+.2f}   Δb* {delta[2]:+.2f}"
+            )
+            self.delta_e_label.setText(f"ΔE00  {de:.3f}  ·  {self._delta_e_interpretation(de)}")
+            self.chroma_label.setText(
+                f"C*ab  {analysis['chroma_reference']:.2f} → {analysis['chroma_sample']:.2f}  "
+                f"(ΔC* {analysis['delta_chroma']:+.2f})"
+            )
+            self.hue_label.setText(
+                f"h°ab  {analysis['hue_reference']:.1f}° → {analysis['hue_sample']:.1f}°  "
+                f"(Δh {analysis['delta_hue']:+.1f}°)"
+            )
+            self.cmyk_label.setText("CMYK указан под RGB в каждом поле цвета.")
+            warnings = []
+            if not base_display["in_gamut"]:
+                warnings.append("Исходный цвет вне охвата sRGB.")
+            if not added_display["in_gamut"]:
+                warnings.append("Добавляемый цвет вне охвата sRGB.")
+            if not result_display["in_gamut"]:
+                warnings.append("Результат вне охвата sRGB; образец ограничен для экрана.")
+            self.gamut_label.setText(" ".join(warnings))
+            self.plot.set_conditions(illuminant, observer)
+            self.plot_3d.set_conditions(illuminant, observer)
+            self.plot.update_colors(base, added, result)
+            self.plot_3d.update_colors(base, added, result, illuminant, observer)
+            self._update_nearest_colors(result)
+            self._last_result_display = result_display
+        except (ValueError, TypeError, ArithmeticError) as exc:
+            self.gamut_label.setText(f"Не удалось рассчитать цвет: {exc}")
+
+
+    def _refresh_library_cache(self):
+        """Cache Lab coordinates once; slider updates only run vectorized ΔE00."""
+        if self.color_library:
+            self._library_lab = np.asarray(
+                [(float(item["L"]), float(item["a"]), float(item["b"])) for item in self.color_library],
+                dtype=float,
+            ).reshape((-1, 3))
+        else:
+            self._library_lab = np.empty((0, 3), dtype=float)
+
+    def _update_nearest_colors(self, result):
+        if not self.color_library or self._library_lab.size == 0:
+            self.nearest_label.setText("3 ближайших цвета библиотеки: библиотека пуста")
+            for swatch in self.nearest_swatches:
+                swatch.set_color((0, 0, 0), {"rgb": (245, 245, 245), "hex": "—"}, None)
+                swatch.title_label.setText("Нет данных")
+                swatch.value_label.setText("—")
+                swatch.rgb_label.setText("—")
+                swatch.hex_label.setText("")
+                swatch.cmyk_label.setText("")
+            return
+        # colour-science supports broadcasting: compute all ΔE00 distances in one call
+        # rather than invoking the conversion layer once per database record.
+        distances = np.asarray(colour.delta_E(np.asarray(result, dtype=float), self._library_lab, method="CIE 2000"), dtype=float).reshape(-1)
+        nearest_indices = np.argsort(distances)[:3]
+        lines = ["3 ближайших цвета библиотеки (ΔE00):"]
+        for rank, swatch in enumerate(self.nearest_swatches):
+            if rank >= len(nearest_indices):
+                swatch.title_label.setText("Нет данных")
+                swatch.value_label.setText("—")
+                swatch.rgb_label.setText("—")
+                swatch.hex_label.setText("")
+                swatch.cmyk_label.setText("")
+                continue
+            idx = int(nearest_indices[rank])
+            item = self.color_library[idx]
+            distance = float(distances[idx])
+            lab = self._library_lab[idx]
+            display = lab_to_srgb(lab, *self.conditions.currentData())
+            cmyk = rgb_to_cmyk(display["rgb"])
+            swatch.title_label.setText(item["name"])
+            swatch.set_color(lab, display, cmyk)
+            code = f" · {item['code']}" if item.get("code") else ""
+            lines.append(f"{rank + 1}. {item['name']}{code} — ΔE00 {distance:.2f}")
+        self.nearest_label.setText("\n".join(lines))
+
+    def open_color_library(self):
+        dialog = ColorLibraryDialog(
+            self.color_library, self.base_input.value(), self.added_input.value(), self
+        )
+        dialog.exec()
+        self.color_library = dialog.colors
+        self._refresh_library_cache()
+        self._update_nearest_colors(mix_lab(self.base_input.value(), self.added_input.value(), self.proportion_spin.value() / 100.0))
+        try:
+            save_json(self.library_path, self.color_library)
+        except ValueError as exc:
+            QMessageBox.warning(self, "Библиотека цветов", str(exc))
+        if dialog.selected_color:
+            target, lab = dialog.selected_color
+            fields = self.base_input.fields if target == "base" else self.added_input.fields
+            for field, value in zip(fields, lab):
+                field.setValue(value)
+
+    @staticmethod
+    def _delta_e_interpretation(value: float) -> str:
+        # Heuristic guidance only; perception depends on material, lighting and viewing conditions.
+        if value < 1.0:
+            return "очень малое различие"
+        if value < 2.0:
+            return "малое различие"
+        if value < 3.5:
+            return "заметное различие"
+        if value < 5.0:
+            return "очевидное различие"
+        return "большое различие"
+
+    def copy_hex(self):
+        if self._last_result_display:
+            QGuiApplication.clipboard().setText(self._last_result_display["hex"])
+
+    def copy_rgb(self):
+        if self._last_result_display:
+            rgb = self._last_result_display["rgb"]
+            QGuiApplication.clipboard().setText(f"{rgb[0]}, {rgb[1]}, {rgb[2]}")
