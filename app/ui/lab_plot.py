@@ -10,10 +10,20 @@ class LabPlot(pg.PlotWidget):
         super().__init__(parent=parent)
         self.setBackground("w")
         self.showGrid(x=True, y=True, alpha=0.25)
-        self.setLabel("bottom", "a*", units="зелёный ← → красный")
-        self.setLabel("left", "b*", units="синий ← → жёлтый")
-        self.setTitle("CIE Lab · Плоскость a*–b*")
-        self.setMinimumHeight(280)
+        self.setLabel("bottom", "−a* зелёный   ←   a*   →   +a* красный", color="#23354a")
+        self.setLabel("left", "синий ← b* → жёлтый", color="#23354a")
+        # Reserve matching gutters on opposite sides so (0, 0) is at the
+        # centre of the entire widget, including the space used by the axes.
+        metrics = self.fontMetrics()
+        left = metrics.horizontalAdvance("−000") + metrics.height() + 18
+        bottom = 2 * metrics.height() + 9
+        self.getAxis("left").setWidth(left)
+        self.getAxis("bottom").setHeight(bottom)
+        self.getPlotItem().layout.setContentsMargins(8, bottom + 9, left + 8, 9)
+        for axis in ("left", "bottom"):
+            self.getAxis(axis).setTextPen("#34495e")
+            self.getAxis(axis).setPen("#687e91")
+        self.setMinimumHeight(210)
         self.setMouseEnabled(x=True, y=True)
         self.getViewBox().setAspectLocked(True, ratio=1)
         self._extent = 125.0

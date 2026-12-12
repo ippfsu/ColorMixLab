@@ -161,7 +161,9 @@ def test_plot_framing():
         plot.close()
 
     space = Lab3DPlot()
-    center = QVector3D(0, 0, 50)
+    center = QVector3D(0, 0, 0)
+    assert space.opts["elevation"] == 22
+    assert space.opts["azimuth"] == 35
     for angle in (0, 45, 120, 180):
         space.orbit(angle, 10)
         assert space.opts["center"] == center
@@ -171,3 +173,26 @@ def test_plot_framing():
             projected = matrix.map(point)
             assert max(abs(projected.x()), abs(projected.y())) < 1
     space.close()
+
+
+def test_visible_plot_center_and_bottom_axis(tmp_path, monkeypatch):
+    from PySide6.QtCore import QPointF
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(main_window, "library_path", lambda: tmp_path / "colors.json")
+    window = main_window.MainWindow()
+    window.show()
+    try:
+        plot = window.plot
+        for size in ((1120, 760), (1366, 680), (800, 560), (1500, 930)):
+            window.resize(*size)
+            app.processEvents()
+            app.processEvents()
+            center = plot.getViewBox().mapViewToScene(QPointF())
+            assert abs(center.x() - plot.width() / 2) < 1
+            assert abs(center.y() - plot.height() / 2) < 1
+            axis = plot.getAxis("bottom")
+            assert "a*" in axis.label.toPlainText()
+            assert plot.sceneRect().contains(axis.label.sceneBoundingRect())
+            assert plot.viewport().visibleRegion().boundingRect() == plot.viewport().rect()
+    finally:
+        window.close()

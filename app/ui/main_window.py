@@ -147,7 +147,13 @@ class MainWindow(QMainWindow):
         scroll.setWidget(mixing)
         mixing.setObjectName("page")
         scroll.setStyleSheet("QScrollArea {border: none}")
-        self.tabs.addTab(scroll, "Смешение")
+        page = QWidget()
+        page.setObjectName("page")
+        split = QVBoxLayout(page)
+        split.setContentsMargins(0, 0, 0, 0)
+        self.controls_scroll = scroll
+        split.addWidget(scroll, 3)
+        self.tabs.addTab(page, "Смешение")
         self.proportions = ProportionsTab(self.conditions, lambda: self._candidates)
         self.tabs.addTab(self.proportions, "Подбор пропорций")
         self.tabs.currentChanged.connect(lambda index: library_button.setVisible(index == 0))
@@ -212,10 +218,16 @@ class MainWindow(QMainWindow):
         copy_actions.addWidget(copy_rgb)
         results_layout.addLayout(copy_actions)
         results_layout.addStretch()
-        lower.addWidget(results_box, 2)
-        outer.addLayout(lower, 1)
+        results_scroll = QScrollArea()
+        results_scroll.setWidgetResizable(True)
+        results_scroll.setWidget(results_box)
+        results_scroll.setStyleSheet("QScrollArea {border: none}")
+        lower.addWidget(results_scroll, 2)
+        split.addLayout(lower, 2)
 
         self.setCentralWidget(root)
+        self.plot_tabs.ensurePolished()
+        self.plot_tabs.setMinimumHeight(self.plot_tabs.minimumSizeHint().height() + 6)
         self.plot_tabs.currentChanged.connect(self.recalculate)
         self.base_input.connect_changed(self.recalculate)
         self.added_input.connect_changed(self.recalculate)
@@ -239,6 +251,9 @@ class MainWindow(QMainWindow):
         direction = QHBoxLayout.Direction
         layout.setDirection(direction.TopToBottom if self.width() < required + 46
                             else direction.LeftToRight)
+        controls = self.controls_scroll.widget()
+        controls.layout().invalidate()
+        self.controls_scroll.setMaximumHeight(controls.layout().sizeHint().height() + 2)
 
     def _slider_changed(self, value: int):
         self.proportion_spin.blockSignals(True)

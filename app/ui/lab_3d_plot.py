@@ -13,7 +13,7 @@ class Lab3DPlot(gl.GLViewWidget):
     """Plots Lab coordinates as (a*, b*, L*) with interactive rotation/zoom."""
     def __init__(self, parent=None):
         super().__init__(parent=parent)
-        self.setMinimumHeight(280)
+        self.setMinimumHeight(210)
         surface = self.format()
         surface.setSamples(4)
         self.setFormat(surface)
@@ -58,8 +58,8 @@ class Lab3DPlot(gl.GLViewWidget):
     def reset_view(self):
         self.opts["fov"] = 60
         self._fit_distance = self.fit_distance()
-        self.setCameraPosition(pos=QVector3D(0, 0, 50), distance=self._fit_distance,
-                               elevation=25, azimuth=35)
+        self.setCameraPosition(pos=QVector3D(0, 0, 0), distance=self._fit_distance,
+                               elevation=22, azimuth=35)
 
     def mouseDoubleClickEvent(self, event):
         self.reset_view()
@@ -149,7 +149,7 @@ class Lab3DPlot(gl.GLViewWidget):
         points = np.array([[c[1], c[2], c[0]] for c in (base, added, result)], dtype=float)
         self._path_line.setData(pos=points[[0, 1]])
         self._mix_line.setData(pos=points[[0, 2]])
-        radius = max(126.0, np.linalg.norm(points - [0, 0, 50], axis=1).max())
+        radius = max(126.0, np.linalg.norm(points, axis=1).max())
         if radius != self._radius:
             self._radius = radius
             self._refit()
