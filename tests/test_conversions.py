@@ -41,3 +41,17 @@ def test_out_of_gamut_flag():
     result = lab_to_srgb((60, 120, 120), "D50")
     assert result["in_gamut"] is False
     assert all(0 <= c <= 255 for c in result["rgb"])
+
+
+@pytest.mark.parametrize("light,observer", [("D50", "2"), ("D65", "10")])
+def test_rgb_roundtrip_conditions(light, observer):
+    rgb = (18, 123, 241)
+    lab = srgb_to_lab(rgb, light, observer)
+    assert lab_to_srgb(lab, light, observer)["rgb"] == rgb
+
+
+def test_dark_bytes():
+    from app.core.conversions import rgb_to_cmyk
+    assert srgb_to_lab((1, 1, 1), scale=255)[0] < 1
+    assert rgb_to_cmyk((1, 1, 1), scale=255)[3] == 100
+    assert rgb_to_cmyk((1, 1, 1), scale=1)[3] == 0

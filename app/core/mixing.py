@@ -27,3 +27,18 @@ def mix_lab(base: Iterable[float], added: Iterable[float], proportion: float) ->
     if not math.isfinite(p) or not 0 <= p <= 1:
         raise ValueError("proportion must be between 0 and 1")
     return tuple((1.0 - p) * x + p * y for x, y in zip(first, second))
+
+
+def best_proportion(base, added, target):
+    """Minimum CIEDE2000 over all 1001 proportions available in the UI."""
+    import colour
+    import numpy as np
+
+    first = np.asarray(_lab(base, "base"))
+    second = np.asarray(_lab(added, "added"))
+    goal = np.asarray(_lab(target, "target"))
+    steps = np.arange(1001)[:, None] / 1000
+    samples = first + steps * (second - first)
+    distances = colour.delta_E(samples, goal, method="CIE 2000")
+    index = int(np.argmin(distances))
+    return index / 1000, float(distances[index])

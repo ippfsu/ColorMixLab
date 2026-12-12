@@ -41,7 +41,7 @@ def test_portable_library(tmp_path, monkeypatch):
     path.parent.mkdir()
     colors = open_library(path)
     assert len(colors) == 2390
-    assert colors[0] == dict(name="6001 U", code="1", L=83.69, a=-1.27, b=42.54)
+    assert colors[0] == dict(name="6001 U", code="1", L=83.69, a=-1.27, b=42.54, condition="D65/10")
     assert colors[-1]["name"] == "Black 7 U"
     save_json(path, [])
     assert open_library(path) == []
@@ -64,3 +64,31 @@ def test_failed_replace_preserves_library(tmp_path, monkeypatch):
         save_json(path, [])
     assert load_json(path) == COLORS
     assert list(tmp_path.iterdir()) == [path]
+
+
+def test_migration_and_backup(tmp_path):
+    path = tmp_path / "colors.json"
+    old = dict(name="6001 U", code="1", L=83.69, a=-1.27, b=42.54)
+    original = json.dumps({"version": 1, "colors": [old, dict(old, L=81)]})
+    path.write_text(original)
+    colors = load_json(path)
+    assert colors[0]["condition"] == "D65/10"
+    assert "condition" not in colors[1]
+    colors.append(dict(old, condition="D50/2"))
+    save_json(path, colors)
+    assert load_json(path) == colors
+    backup = tmp_path / "colors.json.bak"
+    assert backup.read_text() == original
+    csv_path = tmp_path / "test.csv"
+    save_csv(csv_path, colors)
+    assert load_csv(csv_path) == colors
+    path.write_text("{")
+    with pytest.raises(ValueError):
+        save_json(path, [])
+    assert backup.read_text() == original
+    assert path.read_text() == "{"
+
+
+def test_conditions_are_validated():
+    with pytest.raises(ValueError):
+        validate_color(dict(COLORS[0], condition="D50/10"))

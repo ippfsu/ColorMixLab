@@ -3,26 +3,27 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLineEdit, QTableWidget,
     QTableWidgetItem, QPushButton, QFileDialog, QMessageBox, QLabel, QInputDialog)
-from app.core.color_library import load_json, save_json, load_csv, save_csv, search_colors, validate_color
+from app.core.color_library import load_json, save_json, load_csv, save_csv, search_colors, validate_color, color_key
 
 class ColorLibraryDialog(QDialog):
-    def __init__(self, colors, current_base, current_added, parent=None):
+    def __init__(self, colors, current_base, current_added, parent=None, *, condition="D50/2"):
         super().__init__(parent)
         self.setWindowTitle("Библиотека цветов Lab")
         self.resize(760, 480)
         self.colors = [validate_color(c) for c in colors]
         self.current_base, self.current_added = current_base, current_added
         self.selected_color = None
+        self.condition = condition
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel("Поиск по названию или коду. Формат Lab: D50 / наблюдатель 2°."))
+        layout.addWidget(QLabel(f"Текущий режим {condition}°. Для выбора цвета с другими условиями смените режим в главном окне."))
         self.search = QLineEdit(); self.search.setPlaceholderText("Название или код…")
         self.search.textChanged.connect(self.refresh)
         layout.addWidget(self.search)
-        self.table = QTableWidget(0, 5)
-        self.table.setHorizontalHeaderLabels(["Название", "Код", "L*", "a*", "b*"])
+        self.table = QTableWidget(0, 6)
+        self.table.setHorizontalHeaderLabels(["Название", "Код", "L*", "a*", "b*", "Условия"])
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        self.table.doubleClicked.connect(self.accept)
+        self.table.doubleClicked.connect(lambda: self.apply_selected("base"))
         self.table.horizontalHeader().setStretchLastSection(True)
         layout.addWidget(self.table)
         row = QHBoxLayout()
@@ -35,6 +36,9 @@ class ColorLibraryDialog(QDialog):
         row2 = QHBoxLayout()
         self.apply_base_btn = QPushButton("Выбрать как исходный")
         self.apply_added_btn = QPushButton("Выбрать как добавляемый")
+        fit_btn = QPushButton("Подобрать долю к выбранному цвету")
+        fit_btn.clicked.connect(lambda: self.apply_selected("target"))
+        row2.addWidget(fit_btn)
         close_btn = QPushButton("Закрыть")
         self.apply_base_btn.clicked.connect(lambda: self.apply_selected("base"))
         self.apply_added_btn.clicked.connect(lambda: self.apply_selected("added"))
@@ -48,6 +52,7 @@ class ColorLibraryDialog(QDialog):
         self.table.setRowCount(len(shown))
         for r, c in enumerate(shown):
             vals = [c["name"], c["code"], f'{c["L"]:.2f}', f'{c["a"]:.2f}', f'{c["b"]:.2f}']
+            vals.append(c["condition"] + "°" if "condition" in c else "Неизвестны")
             for col, value in enumerate(vals): self.table.setItem(r, col, QTableWidgetItem(value))
         self.table.resizeColumnsToContents()
 
@@ -79,6 +84,9 @@ class ColorLibraryDialog(QDialog):
         c = self.selected()
         if not c:
             QMessageBox.information(self, "Библиотека", "Сначала выберите цвет в таблице."); return
+        if c.get("condition", self.condition) != self.condition:
+            QMessageBox.warning(self, "Условия измерения", f"Сначала выберите режим {c['condition']}°.")
+            return
         self.selected_color = (target, (c["L"], c["a"], c["b"]))
         self.accept()
 
@@ -87,9 +95,9 @@ class ColorLibraryDialog(QDialog):
         if not ok: return
         code, ok = QInputDialog.getText(self, "Код цвета", "Код (необязательно):")
         if not ok: return
-        try: c = validate_color({"name": name, "code": code, "L": lab[0], "a": lab[1], "b": lab[2]})
+        try: c = validate_color({"name": name, "code": code, "L": lab[0], "a": lab[1], "b": lab[2], "condition": self.condition})
         except ValueError as e: QMessageBox.warning(self, "Некорректные данные", str(e)); return
-        if any(x["name"].casefold() == c["name"].casefold() and x["code"].casefold() == c["code"].casefold() for x in self.colors):
+        if any(color_key(x) == color_key(c) for x in self.colors):
             QMessageBox.warning(self, "Дубликат", "Цвет с таким названием и кодом уже есть."); return
         self.colors.append(c); self.refresh()
 
@@ -101,10 +109,10 @@ class ColorLibraryDialog(QDialog):
         if not path: return
         try: incoming = load_json(path) if path.lower().endswith(".json") else load_csv(path)
         except ValueError as e: QMessageBox.critical(self, "Ошибка импорта", str(e)); return
-        keys = {(x["name"].casefold(), x["code"].casefold()) for x in self.colors}
+        keys = {color_key(x) for x in self.colors}
         added = 0
         for c in incoming:
-            key = (c["name"].casefold(), c["code"].casefold())
+            key = color_key(c)
             if key not in keys: self.colors.append(c); keys.add(key); added += 1
         self.refresh(); QMessageBox.information(self, "Импорт завершён", f"Прочитано: {len(incoming)}. Добавлено новых: {added}.")
 

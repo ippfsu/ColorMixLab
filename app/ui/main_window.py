@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.core.conversions import lab_to_srgb, rgb_to_cmyk
-from app.core.mixing import mix_lab
+from app.core.mixing import mix_lab, best_proportion
 from app.core.delta_e import delta_e_2000
 from app.core.color_analysis import analyze_change
 from app.ui.color_swatch import ColorSwatch
@@ -72,7 +72,7 @@ class MainWindow(QMainWindow):
         self._library_lab = np.empty((0, 3), dtype=float)
 
         self.proportion_slider = QSlider(Qt.Orientation.Horizontal)
-        self.proportion_slider.setRange(0, 500)  # 0.0–50.0%, 0.1% increments
+        self.proportion_slider.setRange(0, 1000)  # 0.0–100.0%, 0.1% increments
         self.proportion_slider.setSingleStep(1)
         self.proportion_slider.setPageStep(10)
         self.proportion_spin = QDoubleSpinBox()
@@ -81,6 +81,7 @@ class MainWindow(QMainWindow):
         self.proportion_spin.setSuffix(" %")
         self.proportion_spin.setSingleStep(0.1)
         self.proportion_spin.setValue(10.0)
+        self.proportion_slider.setValue(round(self.proportion_spin.value() * 10))
         self.proportion_spin.setKeyboardTracking(False)
         self.mix_warning = QLabel(
             "Математическая интерполяция Lab; не моделирует физическое смешение пигментов."
@@ -135,7 +136,7 @@ class MainWindow(QMainWindow):
         inputs_row.addWidget(self.added_input)
         controls = QGroupBox("Доля добавления")
         control_layout = QVBoxLayout(controls)
-        control_layout.addWidget(QLabel("Ползунок: 0–50%"))
+        control_layout.addWidget(QLabel("Ползунок: 0–100%"))
         control_layout.addWidget(self.proportion_slider)
         exact_row = QHBoxLayout()
         exact_row.addWidget(QLabel("Точное значение:"))
@@ -189,6 +190,7 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(root)
         self.base_input.connect_changed(self.recalculate)
         self.added_input.connect_changed(self.recalculate)
+        self.conditions.currentIndexChanged.connect(self._refresh_library_cache)
         self.conditions.currentIndexChanged.connect(self.recalculate)
         self.proportion_slider.valueChanged.connect(self._slider_changed)
         self.proportion_spin.valueChanged.connect(self._spin_changed)
@@ -204,7 +206,7 @@ class MainWindow(QMainWindow):
 
     def _spin_changed(self, value: float):
         self.proportion_slider.blockSignals(True)
-        self.proportion_slider.setValue(round(min(value, 50.0) * 10))
+        self.proportion_slider.setValue(round(value * 10))
         self.proportion_slider.blockSignals(False)
         self.recalculate()
 
@@ -222,9 +224,9 @@ class MainWindow(QMainWindow):
             delta = (analysis["delta_L"], analysis["delta_a"], analysis["delta_b"])
             de = delta_e_2000(base, result)
 
-            cmyk_base = rgb_to_cmyk(base_display["rgb"])
-            cmyk_added = rgb_to_cmyk(added_display["rgb"])
-            cmyk_result = rgb_to_cmyk(result_display["rgb"])
+            cmyk_base = rgb_to_cmyk(base_display["rgb"], scale=255)
+            cmyk_added = rgb_to_cmyk(added_display["rgb"], scale=255)
+            cmyk_result = rgb_to_cmyk(result_display["rgb"], scale=255)
             self.base_swatch.set_color(base, base_display, cmyk_base)
             self.added_swatch.set_color(added, added_display, cmyk_added)
             self.result_swatch.set_color(result, result_display, cmyk_result)
@@ -261,9 +263,11 @@ class MainWindow(QMainWindow):
 
     def _refresh_library_cache(self):
         """Cache Lab coordinates once; slider updates only run vectorized ΔE00."""
-        if self.color_library:
+        condition = "/".join(self.conditions.currentData())
+        self._candidates = [c for c in self.color_library if c.get("condition", condition) == condition]
+        if self._candidates:
             self._library_lab = np.asarray(
-                [(float(item["L"]), float(item["a"]), float(item["b"])) for item in self.color_library],
+                [(float(item["L"]), float(item["a"]), float(item["b"])) for item in self._candidates],
                 dtype=float,
             ).reshape((-1, 3))
         else:
@@ -271,9 +275,11 @@ class MainWindow(QMainWindow):
 
     def _update_nearest_colors(self, result):
         if not self.color_library or self._library_lab.size == 0:
-            self.nearest_label.setText("3 ближайших цвета библиотеки: библиотека пуста")
+            modes = sorted({c["condition"] for c in self.color_library if "condition" in c})
+            self.nearest_label.setText("Нет цветов для текущего режима. Выберите " + ", ".join(modes) + "°."
+                                       if modes else "Библиотека пуста")
             for swatch in self.nearest_swatches:
-                swatch.set_color((0, 0, 0), {"rgb": (245, 245, 245), "hex": "—"}, None)
+                swatch.color_panel.setStyleSheet("")
                 swatch.title_label.setText("Нет данных")
                 swatch.value_label.setText("—")
                 swatch.rgb_label.setText("—")
@@ -287,6 +293,7 @@ class MainWindow(QMainWindow):
         lines = ["3 ближайших цвета библиотеки (ΔE00):"]
         for rank, swatch in enumerate(self.nearest_swatches):
             if rank >= len(nearest_indices):
+                swatch.color_panel.setStyleSheet("")
                 swatch.title_label.setText("Нет данных")
                 swatch.value_label.setText("—")
                 swatch.rgb_label.setText("—")
@@ -294,20 +301,23 @@ class MainWindow(QMainWindow):
                 swatch.cmyk_label.setText("")
                 continue
             idx = int(nearest_indices[rank])
-            item = self.color_library[idx]
+            item = self._candidates[idx]
             distance = float(distances[idx])
             lab = self._library_lab[idx]
             display = lab_to_srgb(lab, *self.conditions.currentData())
-            cmyk = rgb_to_cmyk(display["rgb"])
+            cmyk = rgb_to_cmyk(display["rgb"], scale=255)
             swatch.title_label.setText(item["name"])
             swatch.set_color(lab, display, cmyk)
             code = f" · {item['code']}" if item.get("code") else ""
+            if "condition" not in item:
+                code += " · условия неизвестны"
             lines.append(f"{rank + 1}. {item['name']}{code} — ΔE00 {distance:.2f}")
         self.nearest_label.setText("\n".join(lines))
 
     def open_color_library(self):
         dialog = ColorLibraryDialog(
-            self.color_library, self.base_input.value(), self.added_input.value(), self
+            self.color_library, self.base_input.value(), self.added_input.value(), self,
+            condition="/".join(self.conditions.currentData())
         )
         dialog.exec()
         changed = dialog.colors != self.color_library
@@ -324,6 +334,17 @@ class MainWindow(QMainWindow):
                                 f"{exc}\nИзменения только в памяти. Экспортируйте их перед выходом.")
         if dialog.selected_color:
             target, lab = dialog.selected_color
+            if target == "target":
+                fraction, error = best_proportion(self.base_input.value(), self.added_input.value(), lab)
+                answer = QMessageBox.question(
+                    self, "Подбор доли",
+                    f"Цель Lab {lab}\nДоля добавляемого цвета {fraction:.1%} · ΔE00 {error:.2f}\n"
+                    "Оценка по линейной модели Lab. Фактический результат печати может отличаться.\n"
+                    "Применить долю?",
+                )
+                if answer == QMessageBox.StandardButton.Yes:
+                    self.proportion_spin.setValue(fraction * 100)
+                return
             fields = self.base_input.fields if target == "base" else self.added_input.fields
             for field, value in zip(fields, lab):
                 field.setValue(value)

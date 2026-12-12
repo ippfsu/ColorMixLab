@@ -12,7 +12,9 @@ import colour
 D50 = colour.CCS_ILLUMINANTS["CIE 1931 2 Degree Standard Observer"]["D50"]
 D65 = colour.CCS_ILLUMINANTS["CIE 1931 2 Degree Standard Observer"]["D65"]
 D65_10 = colour.CCS_ILLUMINANTS["CIE 1964 10 Degree Standard Observer"]["D65"]
-SRGB = colour.RGB_COLOURSPACES["sRGB"]
+# Derive both matrices from the same primaries to avoid rounding errors at white.
+SRGB = colour.RGB_COLOURSPACES["sRGB"].copy()
+SRGB.use_derived_transformation_matrices(True)
 
 
 def _triple(values: Iterable[float], name: str) -> np.ndarray:
@@ -53,7 +55,7 @@ def _white_point(illuminant: str, observer: str = "2"):
 def lab_to_srgb(lab: Iterable[float], illuminant: str = "D50", observer: str = "2") -> dict:
     """Convert Lab to display sRGB.
 
-    Returns raw linearized sRGB coordinates, an in-gamut flag, clipped 8-bit
+    Returns raw encoded sRGB coordinates, an in-gamut flag, clipped 8-bit
     RGB, and HEX. Out-of-gamut Lab is not modified by this display conversion.
     """
     values = _triple(lab, "Lab")
@@ -79,15 +81,19 @@ def lab_to_srgb(lab: Iterable[float], illuminant: str = "D50", observer: str = "
     }
 
 
-def srgb_to_lab(rgb: Iterable[int | float], illuminant: str = "D50") -> tuple[float, float, float]:
-    """Convert sRGB 8-bit or normalized RGB values to Lab at requested white point."""
+def _normalized_rgb(rgb, scale):
     values = _triple(rgb, "RGB")
-    if np.all(values >= 0) and np.all(values <= 1):
-        normalized = values
-    elif np.all(values >= 0) and np.all(values <= 255):
-        normalized = values / 255.0
-    else:
-        raise ValueError("RGB values must be in 0–1 or 0–255 range")
+    if scale is None:
+        scale = 1 if np.max(values) <= 1 else 255
+    if scale not in (1, 255) or np.any(values < 0) or np.any(values > scale):
+        raise ValueError("RGB values must match scale 1 or 255")
+    return values / scale
+
+
+def srgb_to_lab(rgb: Iterable[int | float], illuminant: str = "D50",
+                observer: str = "2", *, scale=None) -> tuple[float, float, float]:
+    """Pass scale=255 for bytes or 1 for normalized RGB. None keeps auto detection."""
+    normalized = _normalized_rgb(rgb, scale)
     encoded = np.asarray(normalized, dtype=float)
     linear = SRGB.cctf_decoding(encoded)
     xyz_d65 = colour.RGB_to_XYZ(linear, SRGB, apply_cctf_encoding=False)
@@ -98,7 +104,7 @@ def srgb_to_lab(rgb: Iterable[int | float], illuminant: str = "D50") -> tuple[fl
         )
     else:
         xyz = xyz_d65
-    lab = xyz_to_lab(xyz, illuminant)
+    lab = xyz_to_lab(xyz, illuminant, observer)
     return tuple(float(x) for x in lab)
 
 
@@ -114,15 +120,9 @@ def hex_to_rgb(value: str) -> tuple[int, int, int]:
         raise ValueError("HEX contains non-hexadecimal characters") from exc
 
 
-def rgb_to_cmyk(rgb: Iterable[int | float]) -> tuple[int, int, int, int]:
+def rgb_to_cmyk(rgb: Iterable[int | float], *, scale=None) -> tuple[int, int, int, int]:
     """Convert display RGB to simple process CMYK percentages (not ICC-managed)."""
-    values = _triple(rgb, "RGB")
-    if np.all(values >= 0) and np.all(values <= 1):
-        r, g, b = values
-    elif np.all(values >= 0) and np.all(values <= 255):
-        r, g, b = values / 255.0
-    else:
-        raise ValueError("RGB values must be in 0–1 or 0–255 range")
+    r, g, b = _normalized_rgb(rgb, scale)
     k = 1.0 - max(r, g, b)
     if k >= 1.0 - 1e-12:
         c = m = y = 0.0
