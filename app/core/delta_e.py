@@ -2,7 +2,7 @@
 from __future__ import annotations
 from typing import Iterable
 import math
-import colour
+from app.core.colour_backend import colour
 
 
 def delta_e_2000(lab1: Iterable[float], lab2: Iterable[float]) -> float:

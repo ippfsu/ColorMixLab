@@ -1,7 +1,7 @@
 """Interactive a*-b* plot for the two inputs and calculated mixture."""
 import pyqtgraph as pg
 import numpy as np
-import colour
+from app.core.colour_backend import colour
 from app.core.conversions import D50, D65, D65_10, SRGB
 
 
@@ -22,7 +22,6 @@ class LabPlot(pg.PlotWidget):
         self.addItem(self._wheel)
         self._wheel.setZValue(-10)
         self._wheel_l = 65.0
-        self._make_wheel("D50", "2")
         self._base_line = self.plot([], [], pen=pg.mkPen("#777777", width=1.5),
                                     name="Линия смешения")
         self._result_line = self.plot([], [], pen=pg.mkPen("#222222", width=2,

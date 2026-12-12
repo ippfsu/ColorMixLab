@@ -31,7 +31,7 @@ def mix_lab(base: Iterable[float], added: Iterable[float], proportion: float) ->
 
 def best_proportion(base, added, target):
     """Minimum CIEDE2000 over all 1001 proportions available in the UI."""
-    import colour
+    from app.core.colour_backend import colour
     import numpy as np
 
     first = np.asarray(_lab(base, "base"))
@@ -47,7 +47,7 @@ def best_proportion(base, added, target):
 def fit_proportions(colors, target):
     """Return integer tenths of a percent, predicted Lab and CIEDE2000."""
     from itertools import combinations
-    import colour
+    from app.core.colour_backend import colour
     import numpy as np
 
     labs = np.asarray([_lab(c, "component") for c in colors])

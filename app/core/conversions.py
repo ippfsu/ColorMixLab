@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Iterable
 import numpy as np
-import colour
+from app.core.colour_backend import colour
 
 D50 = colour.CCS_ILLUMINANTS["CIE 1931 2 Degree Standard Observer"]["D50"]
 D65 = colour.CCS_ILLUMINANTS["CIE 1931 2 Degree Standard Observer"]["D65"]
@@ -52,14 +52,9 @@ def _white_point(illuminant: str, observer: str = "2"):
     raise ValueError("Supported conditions: D50/2° or D65/10° (D65/2° also supported internally).")
 
 
-def lab_to_srgb(lab: Iterable[float], illuminant: str = "D50", observer: str = "2") -> dict:
-    """Convert Lab to display sRGB.
-
-    Returns raw encoded sRGB coordinates, an in-gamut flag, clipped 8-bit
-    RGB, and HEX. Out-of-gamut Lab is not modified by this display conversion.
-    """
-    values = _triple(lab, "Lab")
-    xyz = lab_to_xyz(values, illuminant, observer)
+def encoded_srgb(values, illuminant, observer):
+    """Convert a Lab triple or an array of triples without clipping."""
+    xyz = colour.Lab_to_XYZ(values, illuminant=_white_point(illuminant, observer))
     # sRGB's reference white is D65. Adapt XYZ when input Lab uses D50.
     if illuminant.upper() != "D65":
         xyz = colour.adaptation.chromatic_adaptation(
@@ -69,7 +64,17 @@ def lab_to_srgb(lab: Iterable[float], illuminant: str = "D50", observer: str = "
     linear_rgb = colour.XYZ_to_RGB(
         xyz, SRGB, apply_cctf_encoding=False
     )
-    encoded_rgb = SRGB.cctf_encoding(linear_rgb)
+    return SRGB.cctf_encoding(linear_rgb)
+
+
+def lab_to_srgb(lab: Iterable[float], illuminant: str = "D50", observer: str = "2") -> dict:
+    """Convert Lab to display sRGB.
+
+    Returns raw encoded sRGB coordinates, an in-gamut flag, clipped 8-bit
+    RGB, and HEX. Out-of-gamut Lab is not modified by this display conversion.
+    """
+    values = _triple(lab, "Lab")
+    encoded_rgb = encoded_srgb(values, illuminant, observer)
     in_gamut = bool(np.all(encoded_rgb >= -1e-7) and np.all(encoded_rgb <= 1 + 1e-7))
     clipped = np.clip(encoded_rgb, 0.0, 1.0)
     rgb8 = tuple(int(round(float(c) * 255)) for c in clipped)

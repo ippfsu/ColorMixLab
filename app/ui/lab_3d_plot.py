@@ -2,10 +2,9 @@
 from __future__ import annotations
  
 import numpy as np
-import pyqtgraph as pg
 import pyqtgraph.opengl as gl
  
-from app.core.conversions import lab_to_srgb
+from app.core.conversions import encoded_srgb, lab_to_srgb
  
  
 class Lab3DPlot(gl.GLViewWidget):
@@ -30,7 +29,6 @@ class Lab3DPlot(gl.GLViewWidget):
             self.addItem(line)
             self._axes.append(line)
         self._wheel_items = []
-        self._make_wheel("D50", "2")
         # Axis-end labels: +a* red, -a* green, +b* yellow, -b* blue.
         self._axis_labels = []
         for pos, text, color in [((82, 0, 0), "+a* красный", (0.75, 0.1, 0.1, 1)), ((-82, 0, 0), "−a* зелёный", (0.1, 0.5, 0.15, 1)), ((0, 82, 0), "+b* жёлтый", (0.65, 0.5, 0.05, 1)), ((0, -82, 0), "−b* синий", (0.1, 0.25, 0.75, 1))]:
@@ -73,12 +71,13 @@ class Lab3DPlot(gl.GLViewWidget):
         segments = 180
         radius = 115.0
         angles = np.linspace(0, 2*np.pi, segments, endpoint=False)
-        vertices = [[0.0, 0.0, 0.0]]
-        colors = [(*self._rgb((50.0, 0.0, 0.0), illuminant, observer), 0.92)]
-        for angle in angles:
-            a, b = radius*np.cos(angle), radius*np.sin(angle)
-            vertices.append([a, b, 0.0])
-            colors.append((*self._rgb((50.0, a, b), illuminant, observer), 0.92))
+        vertices = np.zeros((segments + 1, 3))
+        vertices[1:, 0] = radius * np.cos(angles)
+        vertices[1:, 1] = radius * np.sin(angles)
+        labs = np.column_stack((np.full(segments + 1, 50.0), vertices[:, :2]))
+        rgb = encoded_srgb(labs, illuminant, observer)
+        colors = np.full((segments + 1, 4), 0.92)
+        colors[:, :3] = np.rint(np.clip(rgb, 0, 1) * 255) / 255
         faces = [[0, i+1, ((i+1) % segments)+1] for i in range(segments)]
         meshdata = gl.MeshData(vertexes=np.asarray(vertices, dtype=np.float32),
                                faces=np.asarray(faces, dtype=np.uint32),

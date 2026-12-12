@@ -53,6 +53,19 @@ def test_conditions_and_target(tmp_path, monkeypatch):
         tab.rows[-1].remove.click()
         assert len(tab.rows) == 9 and tab.add.isEnabled()
         assert window.proportion_spin.value() == 10
+        assert window.plot_3d is None
+        window.tabs.setCurrentIndex(0)
+        window.plot_tabs.setCurrentIndex(1)
+        space = window.plot_3d
+        assert space._conditions == ("D65", "10")
+        window.plot_tabs.setCurrentIndex(0)
+        window.conditions.setCurrentIndex(1)
+        assert space._conditions == ("D65", "10")
+        window.plot_tabs.setCurrentIndex(1)
+        assert window.plot_3d is space
+        assert space._conditions == ("D50", "2")
+        window.plot_tabs.setCurrentIndex(0)
+        window.conditions.setCurrentIndex(0)
         for n in (2, 1, 0):
             window.color_library = window.color_library[:n]
             window._refresh_library_cache()
@@ -61,3 +74,17 @@ def test_conditions_and_target(tmp_path, monkeypatch):
     finally:
         window.close()
         app.processEvents()
+
+
+def test_startup_warning_scope():
+    import subprocess
+    import sys
+    from pathlib import Path
+    result = subprocess.run(
+        [sys.executable, "-B", "-c",
+         "import main, sys, warnings; assert 'pyqtgraph.opengl' not in sys.modules; "
+         "warnings.warn('other warning')"],
+        cwd=Path(__file__).resolve().parents[1], capture_output=True, check=True,
+    )
+    assert b"Matplotlib" not in result.stderr
+    assert b"other warning" in result.stderr

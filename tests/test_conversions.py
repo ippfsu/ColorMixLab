@@ -55,3 +55,12 @@ def test_dark_bytes():
     assert srgb_to_lab((1, 1, 1), scale=255)[0] < 1
     assert rgb_to_cmyk((1, 1, 1), scale=255)[3] == 100
     assert rgb_to_cmyk((1, 1, 1), scale=1)[3] == 0
+
+
+@pytest.mark.parametrize("mode", [("D50", "2"), ("D65", "10")])
+def test_bulk_rgb_matches_single_colors(mode):
+    import numpy as np
+    from app.core.conversions import encoded_srgb
+    labs = np.array([[50, 0, 0], [50, 115, 0], [50, -20, -40]])
+    expected = [lab_to_srgb(lab, *mode)["rgb_float"] for lab in labs]
+    np.testing.assert_allclose(encoded_srgb(labs, *mode), expected, atol=1e-12)

@@ -15,12 +15,11 @@ from app.core.delta_e import delta_e_2000
 from app.core.color_analysis import analyze_change
 from app.ui.color_swatch import ColorSwatch
 from app.ui.lab_plot import LabPlot
-from app.ui.lab_3d_plot import Lab3DPlot
 from app.ui.proportions import ProportionsTab
 from app.ui.color_library_dialog import ColorLibraryDialog
 from app.core.color_library import library_path, open_library, save_json
 import numpy as np
-import colour
+from app.core.colour_backend import colour
 
 
 class LabInput(QGroupBox):
@@ -100,10 +99,14 @@ class MainWindow(QMainWindow):
         self.gamut_label.setWordWrap(True)
         self.gamut_label.setStyleSheet("color: #9b4b00;")
         self.plot = LabPlot()
-        self.plot_3d = Lab3DPlot()
+        self.plot_3d = None
+        self._space_layout = QVBoxLayout()
+        self._space_layout.setContentsMargins(0, 0, 0, 0)
+        space = QWidget()
+        space.setLayout(self._space_layout)
         self.plot_tabs = QTabWidget()
         self.plot_tabs.addTab(self.plot, "Плоскость a*–b*")
-        self.plot_tabs.addTab(self.plot_3d, "Пространство 3D Lab")
+        self.plot_tabs.addTab(space, "Пространство 3D Lab")
         self.library_path = library_path()
         try:
             self.color_library = open_library(self.library_path)
@@ -198,6 +201,7 @@ class MainWindow(QMainWindow):
         outer.addLayout(lower, 1)
 
         self.setCentralWidget(root)
+        self.plot_tabs.currentChanged.connect(self.recalculate)
         self.base_input.connect_changed(self.recalculate)
         self.added_input.connect_changed(self.recalculate)
         self.conditions.currentIndexChanged.connect(self._refresh_library_cache)
@@ -261,10 +265,16 @@ class MainWindow(QMainWindow):
             if not result_display["in_gamut"]:
                 warnings.append("Результат вне охвата sRGB; образец ограничен для экрана.")
             self.gamut_label.setText(" ".join(warnings))
-            self.plot.set_conditions(illuminant, observer)
-            self.plot_3d.set_conditions(illuminant, observer)
-            self.plot.update_colors(base, added, result)
-            self.plot_3d.update_colors(base, added, result, illuminant, observer)
+            if self.plot_tabs.currentIndex() == 0:
+                self.plot.set_conditions(illuminant, observer)
+                self.plot.update_colors(base, added, result)
+            else:
+                if self.plot_3d is None:
+                    from app.ui.lab_3d_plot import Lab3DPlot
+                    self.plot_3d = Lab3DPlot()
+                    self._space_layout.addWidget(self.plot_3d)
+                self.plot_3d.set_conditions(illuminant, observer)
+                self.plot_3d.update_colors(base, added, result, illuminant, observer)
             self._update_nearest_colors(result)
             self._last_result_display = result_display
         except (ValueError, TypeError, ArithmeticError) as exc:
