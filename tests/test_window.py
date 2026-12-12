@@ -13,8 +13,12 @@ def test_conditions_and_target(tmp_path, monkeypatch):
     window = main_window.MainWindow()
     try:
         assert window.proportion_slider.value() == window.proportion_spin.value() * 10 == 100
-        assert not window._candidates
+        assert window.conditions.currentData() == ("D65", "10")
+        assert len(window._candidates) == 2390
         window.conditions.setCurrentIndex(1)
+        assert window.conditions.currentData() == ("D50", "2")
+        assert not window._candidates
+        window.conditions.setCurrentIndex(0)
         assert len(window._candidates) == 2390
         assert all(c["condition"] == "D65/10" for c in window._candidates)
 

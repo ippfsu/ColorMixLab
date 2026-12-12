@@ -6,7 +6,7 @@ from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLineEdit, QTa
 from app.core.color_library import load_json, save_json, load_csv, save_csv, search_colors, validate_color, color_key
 
 class ColorLibraryDialog(QDialog):
-    def __init__(self, colors, current_base, current_added, parent=None, *, condition="D50/2"):
+    def __init__(self, colors, current_base, current_added, parent=None, *, condition="D65/10"):
         super().__init__(parent)
         self.setWindowTitle("Библиотека цветов Lab")
         self.resize(760, 480)

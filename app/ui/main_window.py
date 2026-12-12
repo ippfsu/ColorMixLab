@@ -61,8 +61,8 @@ class MainWindow(QMainWindow):
 
         # Example values are explicitly generic working examples, not Pantone data.
         self.conditions = QComboBox()
-        self.conditions.addItem("D50 / 2° (стандартный режим)", ("D50", "2"))
-        self.conditions.addItem("D65 / 10°", ("D65", "10"))
+        self.conditions.addItem("D65 / 10° (по умолчанию)", ("D65", "10"))
+        self.conditions.addItem("D50 / 2°", ("D50", "2"))
         self.base_input = LabInput("Исходный цвет · Lab", (48.2, 32.0, 18.0))
         self.added_input = LabInput("Добавляемый цвет · Lab", (65.0, -18.0, 42.0))
         self.base_swatch = ColorSwatch("Исходный")
