@@ -27,3 +27,40 @@ def test_csv_roundtrip(tmp_path):
     loaded = load_csv(p)
     assert [x["name"] for x in loaded] == [x["name"] for x in COLORS]
     assert loaded[0]["L"] == COLORS[0]["L"]
+
+
+def test_portable_library(tmp_path, monkeypatch):
+    import sys
+    from app.core.color_library import library_path, open_library
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "Программа" / "ColorMixLab.exe"))
+    path = library_path()
+    assert path == tmp_path / "Программа" / "colors.json"
+    path.parent.mkdir()
+    colors = open_library(path)
+    assert len(colors) == 2390
+    assert colors[0] == dict(name="6001 U", code="1", L=83.69, a=-1.27, b=42.54)
+    assert colors[-1]["name"] == "Black 7 U"
+    save_json(path, [])
+    assert open_library(path) == []
+    path.write_text("{", encoding="utf-8")
+    with pytest.raises(ValueError):
+        open_library(path)
+    assert path.read_text() == "{"
+
+
+def test_failed_replace_preserves_library(tmp_path, monkeypatch):
+    from pathlib import Path
+    path = tmp_path / "colors.json"
+    save_json(path, COLORS)
+
+    def fail(*args):
+        raise PermissionError()
+
+    monkeypatch.setattr(Path, "replace", fail)
+    with pytest.raises(ValueError):
+        save_json(path, [])
+    assert load_json(path) == COLORS
+    assert list(tmp_path.iterdir()) == [path]

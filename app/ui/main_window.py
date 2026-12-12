@@ -1,7 +1,7 @@
 """Main ColorMix Lab window: manual Lab input, mix controls and a*-b* plot."""
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, QStandardPaths
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QLabel, QPushButton, QVBoxLayout, QHBoxLayout,
@@ -17,8 +17,7 @@ from app.ui.color_swatch import ColorSwatch
 from app.ui.lab_plot import LabPlot
 from app.ui.lab_3d_plot import Lab3DPlot
 from app.ui.color_library_dialog import ColorLibraryDialog
-from app.core.color_library import load_json, save_json
-from pathlib import Path
+from app.core.color_library import library_path, open_library, save_json
 import numpy as np
 import colour
 
@@ -103,13 +102,14 @@ class MainWindow(QMainWindow):
         self.plot_tabs = QTabWidget()
         self.plot_tabs.addTab(self.plot, "Плоскость a*–b*")
         self.plot_tabs.addTab(self.plot_3d, "Пространство 3D Lab")
-        data_dir = Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppDataLocation))
-        data_dir.mkdir(parents=True, exist_ok=True)
-        self.library_path = data_dir / "colors.json"
+        self.library_path = library_path()
         try:
-            self.color_library = load_json(self.library_path) if self.library_path.exists() else []
-        except ValueError:
+            self.color_library = open_library(self.library_path)
+        except ValueError as exc:
             self.color_library = []
+            QMessageBox.critical(self, "Библиотека недоступна",
+                                 f"{self.library_path}\n{exc}\nИсправьте файл и перезапустите программу.")
+            self.library_path = None
 
         root = QWidget()
         outer = QVBoxLayout(root)
@@ -123,6 +123,7 @@ class MainWindow(QMainWindow):
         header.addWidget(subtitle)
         header.addStretch()
         library_button = QPushButton("Библиотека цветов…")
+        library_button.setEnabled(self.library_path is not None)
         library_button.clicked.connect(self.open_color_library)
         header.addWidget(library_button)
         header.addWidget(QLabel("Условия:"))
@@ -309,13 +310,18 @@ class MainWindow(QMainWindow):
             self.color_library, self.base_input.value(), self.added_input.value(), self
         )
         dialog.exec()
+        changed = dialog.colors != self.color_library
         self.color_library = dialog.colors
         self._refresh_library_cache()
         self._update_nearest_colors(mix_lab(self.base_input.value(), self.added_input.value(), self.proportion_spin.value() / 100.0))
         try:
-            save_json(self.library_path, self.color_library)
+            if changed or getattr(self, "_library_unsaved", False):
+                save_json(self.library_path, self.color_library)
+                self._library_unsaved = False
         except ValueError as exc:
-            QMessageBox.warning(self, "Библиотека цветов", str(exc))
+            self._library_unsaved = True
+            QMessageBox.warning(self, "Библиотека цветов",
+                                f"{exc}\nИзменения только в памяти. Экспортируйте их перед выходом.")
         if dialog.selected_color:
             target, lab = dialog.selected_color
             fields = self.base_input.fields if target == "base" else self.added_input.fields

@@ -57,7 +57,7 @@ tests/                         # тесты математического яд�
 
 ## 5. Хранение данных
 
-main.py устанавливает applicationName = `ColorMix Lab`, organizationName = `ColorMixLab`. MainWindow использует QStandardPaths.AppDataLocation и файл `colors.json`. Ожидаемый путь Windows: `%APPDATA%\ColorMixLab\ColorMix Lab\colors.json`; фактический путь определяет Qt. Не меняй идентификаторы приложения или путь без миграции.
+main.py устанавливает applicationName = `ColorMix Lab`, organizationName = `ColorMixLab`. Библиотека хранится рядом с main.py или EXE в colors.json. Если файла нет, используется app/data/import.csv. Перенос старых данных через импорт описан в README.
 
 JSON текущей версии:
 ```json
@@ -97,7 +97,7 @@ py -3.12 -m venv .venv
 
 Рабочая ранее команда из активной среды проекта:
 ```powershell
-python -m PyInstaller --noconfirm --clean --windowed --name ColorMixLab --collect-all scipy --collect-all colour main.py
+python -m PyInstaller --noconfirm --clean ColorMixLab.spec
 ```
 Это сборка onedir (по умолчанию), результат в dist/ColorMixLab/. При ошибке scipy._cyutility проверить импорт SciPy в той же среде, при необходимости переустановить совместимые версии SciPy, PyInstaller и pyinstaller-hooks-contrib, очистить артефакты сборки и повторить. Не обновлять все зависимости без причины. Пользователь сообщал размер сборки около 265 МБ; крупнейшие компоненты PySide6 и SciPy. Оптимизацию размера проводить отдельно, с измерениями и проверкой всех функций. Не исключать вслепую Qt/OpenGL/SciPy.
 

@@ -1,12 +1,23 @@
 # -*- mode: python ; coding: utf-8 -*-
 
 
+from PyInstaller.utils.hooks import collect_all
+
+datas = [('app/data/import.csv', 'app/data')]
+binaries = []
+hiddenimports = []
+for package in ('scipy', 'colour'):
+    data, libs, imports = collect_all(package)
+    datas.extend(data)
+    binaries.extend(libs)
+    hiddenimports.extend(imports)
+
 a = Analysis(
     ['main.py'],
     pathex=[],
-    binaries=[],
-    datas=[],
-    hiddenimports=[],
+    binaries=binaries,
+    datas=datas,
+    hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

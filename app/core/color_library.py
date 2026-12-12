@@ -1,6 +1,8 @@
 """Validated JSON/CSV storage for named Lab colors."""
 from __future__ import annotations
 import csv, json
+import sys
+from tempfile import NamedTemporaryFile
 from pathlib import Path
 
 FIELDS = ("name", "code", "L", "a", "b")
@@ -38,10 +40,19 @@ def load_json(path):
 
 def save_json(path, colors):
     data = [validate_color(x) for x in colors]
+    temp_path = None
     try:
-        Path(path).write_text(json.dumps({"version": 1, "colors": data}, ensure_ascii=False, indent=2), encoding="utf-8")
+        target = Path(path)
+        with NamedTemporaryFile("w", dir=target.parent, encoding="utf-8",
+                                delete=False) as tmp:
+            temp_path = Path(tmp.name)
+            json.dump({"version": 1, "colors": data}, tmp, ensure_ascii=False, indent=2)
+        temp_path.replace(target)
     except OSError as exc:
         raise ValueError(f"Не удалось сохранить JSON: {exc}") from exc
+    finally:
+        if temp_path is not None:
+            temp_path.unlink(missing_ok=True)
 
 
 def load_csv(path):
@@ -71,3 +82,15 @@ def search_colors(colors, query):
     if not q:
         return list(colors)
     return [c for c in colors if q in c["name"].casefold() or q in c["code"].casefold()]
+
+
+def library_path():
+    root = (Path(sys.executable).resolve().parent if getattr(sys, "frozen", False)
+            else Path(__file__).resolve().parents[2])
+    return root / "colors.json"
+
+
+def open_library(path):
+    if path.exists():
+        return load_json(path)
+    return load_csv(Path(__file__).resolve().parents[1] / "data" / "import.csv")
