@@ -8,11 +8,30 @@
 
 Чтобы добавить старые записи, выберите «Библиотека цветов…» → «Импорт…» и откройте прежний файл `%APPDATA%\ColorMixLab\ColorMix Lab\colors.json`. При совпадении имени, кода и условий остаётся текущая запись. Чтобы сохранить старую базу целиком с приоритетом своих значений, скопируйте её рядом с программой до первого запуска, затем импортируйте `app/data/import.csv` (в сборке внутри `_internal`). Автоматического обращения к AppData нет.
 
-Для сборки из корня проекта после установки `requirements-dev.txt` выполните
+## Сборка EXE для Windows 10/11
+
+Откройте PowerShell в папке с `ColorMixLab.spec`. Для первой сборки установите Python 3.12 и подготовьте окружение. Если команда `py` недоступна, замените `py -3.12` на `python`, предварительно проверив версию через `python --version`.
+
 ```powershell
-python -m PyInstaller --clean --noconfirm ColorMixLab.spec
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
 ```
-Запускайте `dist\ColorMixLab\ColorMixLab.exe`. Сборка по spec включает CSV.
+
+**Перед повторной сборкой** закройте программу и скопируйте `colors.json` и `colors.json.bak`, если они есть, за пределы `dist`. PyInstaller с флагом `--noconfirm` заменяет папку `dist\ColorMixLab` без запроса.
+
+Команда сборки включает встроенную библиотеку CSV через файл конфигурации проекта.
+
+```powershell
+.\.venv\Scripts\python.exe -m PyInstaller --clean --noconfirm .\ColorMixLab.spec
+```
+
+После сборки верните сохранённые файлы рядом с EXE и запустите программу.
+
+```powershell
+.\dist\ColorMixLab\ColorMixLab.exe
+```
+
+Для переноса на другой компьютер скопируйте всю папку `dist\ColorMixLab`, включая `_internal`.
 
 ## Условия измерения и восстановление
 
@@ -55,7 +74,7 @@ Python 3.12, Windows 10/11.
 ```powershell
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install --upgrade pip
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
 .\.venv\Scripts\python.exe -m pytest -q
 .\.venv\Scripts\python.exe main.py
 ```
