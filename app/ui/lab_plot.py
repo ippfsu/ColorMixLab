@@ -2,7 +2,7 @@
 import pyqtgraph as pg
 import numpy as np
 from app.core.colour_backend import colour
-from app.core.conversions import D50, D65, D65_10, SRGB
+from app.core.conversions import D50, D65, D65_10, SRGB, lab_to_srgb
 
 
 class LabPlot(pg.PlotWidget):
@@ -12,12 +12,14 @@ class LabPlot(pg.PlotWidget):
         self.showGrid(x=True, y=True, alpha=0.25)
         self.setLabel("bottom", "a*", units="зелёный ← → красный")
         self.setLabel("left", "b*", units="синий ← → жёлтый")
-        self.setTitle("CIE Lab — координаты a*–b*")
-        self.addLegend()
+        self.setTitle("CIE Lab · Плоскость a*–b*")
         self.setMinimumHeight(280)
         self.setMouseEnabled(x=True, y=True)
         self.getViewBox().setAspectLocked(True, ratio=1)
-        self.getViewBox().setDefaultPadding(0.15)
+        self._extent = 125.0
+        self._conditions = None
+        self.getViewBox().disableAutoRange()
+        self.getViewBox().sigResized.connect(self.fit_view)
         self._wheel = pg.ImageItem(axisOrder="row-major")
         self.addItem(self._wheel)
         self._wheel.setZValue(-10)
@@ -30,9 +32,20 @@ class LabPlot(pg.PlotWidget):
         self._points = pg.ScatterPlotItem(size=13, pen=pg.mkPen("k", width=1))
         self.addItem(self._points)
 
+    def fit_view(self):
+        view = self.getViewBox()
+        side = min(view.width(), view.height())
+        if side > 32:
+            radius = self._extent * side / (side - 24)
+            view.setRange(xRange=(-radius, radius), yRange=(-radius, radius), padding=0)
+
+    def mouseDoubleClickEvent(self, event):
+        self.fit_view()
+        event.accept()
+
     def _make_wheel(self, illuminant="D50", observer="2"):
         # Illustrative constant-L* slice, clipped to sRGB; transparent outside the chroma disk.
-        size, extent, lightness = 181, 125.0, self._wheel_l
+        size, extent, lightness = 361, 125.0, self._wheel_l
         axis = np.linspace(-extent, extent, size)
         aa, bb = np.meshgrid(axis, axis)
         mask = aa*aa + bb*bb <= extent*extent
@@ -61,24 +74,19 @@ class LabPlot(pg.PlotWidget):
         # Lab triples are (L*, a*, b*); plot horizontal a* and vertical b*.
         self._base_line.setData([base[1], added[1]], [base[2], added[2]])
         self._result_line.setData([base[1], result[1]], [base[2], result[2]])
-        spots = [
-            {"pos": (base[1], base[2]), "brush": pg.mkBrush("#3478c7"),
-             "symbol": "o", "data": "Исходный"},
-            {"pos": (added[1], added[2]), "brush": pg.mkBrush("#e58b2a"),
-             "symbol": "s", "data": "Добавляемый"},
-            {"pos": (result[1], result[2]), "brush": pg.mkBrush("#2a9d68"),
-             "symbol": "star", "data": "Результат"},
-        ]
+        spots = []
+        for coords, name, size in zip((base, added, result),
+                                      ("Исходный", "Добавляемый", "Результат"), (15, 15, 10)):
+            rgb = lab_to_srgb(coords, *(self._conditions or ("D65", "10")))["rgb"]
+            spots.append(dict(pos=coords[1:], brush=pg.mkBrush(*rgb), symbol="o",
+                              size=size, data=name, pen=pg.mkPen("#152534", width=1.5)))
         self._points.setData(spots)
         self.setToolTip(
             f"Исходный: a*={base[1]:.2f}, b*={base[2]:.2f}\n"
             f"Добавляемый: a*={added[1]:.2f}, b*={added[2]:.2f}\n"
             f"Результат: a*={result[1]:.2f}, b*={result[2]:.2f}"
         )
-        xs = [base[1], added[1], result[1]]
-        ys = [base[2], added[2], result[2]]
-        xpad = max(5.0, (max(xs) - min(xs)) * 0.2)
-        ypad = max(5.0, (max(ys) - min(ys)) * 0.2)
-        radius = max(125.0, max(abs(v) for v in xs + ys) + 10.0)
-        self.setXRange(-radius, radius, padding=0)
-        self.setYRange(-radius, radius, padding=0)
+        extent = max(125.0, *(abs(x) for c in (base, added, result) for x in c[1:]))
+        if extent != self._extent:
+            self._extent = extent
+            self.fit_view()

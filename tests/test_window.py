@@ -137,3 +137,37 @@ def test_library_add_filter_and_import(tmp_path, monkeypatch):
     dialog.added.click()
     assert dialog.selected_color == ("added", (65, 10, 40))
     dialog.close()
+
+
+def test_plot_framing():
+    from PySide6.QtGui import QVector3D
+    from app.ui.lab_plot import LabPlot
+    from app.ui.lab_3d_plot import Lab3DPlot
+
+    app = QApplication.instance() or QApplication([])
+    plot = LabPlot()
+    plot.set_conditions("D65", "10")
+    plot.show()
+    try:
+        for width, height in ((800, 300), (320, 620), (500, 500)):
+            plot.resize(width, height)
+            app.processEvents()
+            plot.update_colors((40, -20, 15), (90, 30, 12), (65, 5, 13.5))
+            for low, high in plot.getViewBox().viewRange():
+                assert low < -125 and high > 125
+                assert abs(low + high) < 1e-5
+            assert all(p.symbol() == "o" for p in plot._points.points())
+    finally:
+        plot.close()
+
+    space = Lab3DPlot()
+    center = QVector3D(0, 0, 50)
+    for angle in (0, 45, 120, 180):
+        space.orbit(angle, 10)
+        assert space.opts["center"] == center
+        matrix = space.projectionMatrix() * space.viewMatrix()
+        assert matrix.map(center).toVector2D().length() < 1e-5
+        for point in (QVector3D(115, 0, 0), QVector3D(0, -115, 0), QVector3D(0, 0, 100)):
+            projected = matrix.map(point)
+            assert max(abs(projected.x()), abs(projected.y())) < 1
+    space.close()
