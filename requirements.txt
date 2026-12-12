@@ -1,6 +1,6 @@
 # Runtime dependencies only
 colour-science==0.4.6
 numpy==2.2.6
-PySide6==6.8.3
+PySide6-Essentials==6.8.3
 pyqtgraph==0.13.7
 PyOpenGL==3.1.9

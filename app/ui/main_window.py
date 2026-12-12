@@ -10,12 +10,13 @@ from PySide6.QtWidgets import (
 )
 
 from app.core.conversions import lab_to_srgb, rgb_to_cmyk
-from app.core.mixing import mix_lab, best_proportion
+from app.core.mixing import mix_lab
 from app.core.delta_e import delta_e_2000
 from app.core.color_analysis import analyze_change
 from app.ui.color_swatch import ColorSwatch
 from app.ui.lab_plot import LabPlot
 from app.ui.lab_3d_plot import Lab3DPlot
+from app.ui.proportions import ProportionsTab
 from app.ui.color_library_dialog import ColorLibraryDialog
 from app.core.color_library import library_path, open_library, save_json
 import numpy as np
@@ -130,6 +131,15 @@ class MainWindow(QMainWindow):
         header.addWidget(QLabel("Условия:"))
         header.addWidget(self.conditions)
         outer.addLayout(header)
+        self.tabs = QTabWidget()
+        outer.addWidget(self.tabs)
+        mixing = QWidget()
+        self.tabs.addTab(mixing, "Смешение")
+        self.proportions = ProportionsTab(self.conditions, lambda: self._candidates)
+        self.tabs.addTab(self.proportions, "Подбор пропорций")
+        self.tabs.currentChanged.connect(lambda index: library_button.setVisible(index == 0))
+        outer = QVBoxLayout(mixing)
+        outer.setContentsMargins(0, 0, 0, 0)
 
         inputs_row = QHBoxLayout()
         inputs_row.addWidget(self.base_input)
@@ -334,17 +344,6 @@ class MainWindow(QMainWindow):
                                 f"{exc}\nИзменения только в памяти. Экспортируйте их перед выходом.")
         if dialog.selected_color:
             target, lab = dialog.selected_color
-            if target == "target":
-                fraction, error = best_proportion(self.base_input.value(), self.added_input.value(), lab)
-                answer = QMessageBox.question(
-                    self, "Подбор доли",
-                    f"Цель Lab {lab}\nДоля добавляемого цвета {fraction:.1%} · ΔE00 {error:.2f}\n"
-                    "Оценка по линейной модели Lab. Фактический результат печати может отличаться.\n"
-                    "Применить долю?",
-                )
-                if answer == QMessageBox.StandardButton.Yes:
-                    self.proportion_spin.setValue(fraction * 100)
-                return
             fields = self.base_input.fields if target == "base" else self.added_input.fields
             for field, value in zip(fields, lab):
                 field.setValue(value)

@@ -33,3 +33,30 @@ def test_best_proportion():
     for p in (0, 0.314, 0.9, 1):
         assert best_proportion(a, b, mix_lab(a, b, p)) == pytest.approx((p, 0))
     assert best_proportion(a, a, b)[0] == 0
+
+
+def test_multicolor_fit():
+    from app.core.mixing import fit_proportions
+    labs = [(20, 0, 0), (80, 0, 0), (20, 50, 0), (20, 0, 50)]
+    units, prediction, distance = fit_proportions(labs, (32, 15, 20))
+    assert units == [100, 200, 300, 400]
+    assert prediction == pytest.approx((32, 15, 20))
+    assert distance == pytest.approx(0)
+
+
+@pytest.mark.parametrize("count", range(1, 11))
+def test_fit_constraints(count):
+    from app.core.mixing import fit_proportions
+    labs = [(i * 9, 20, -20) for i in range(count)]
+    units, prediction, distance = fit_proportions(labs, (99, 20, -20))
+    assert len(units) == count and sum(units) == 1000 and min(units) >= 0
+    assert prediction == pytest.approx(labs[-1])
+    assert distance > 0
+
+
+def test_fit_duplicates_and_limits():
+    from app.core.mixing import fit_proportions
+    for count in (0, 11):
+        with pytest.raises(ValueError):
+            fit_proportions([BASE] * count, BASE)
+    assert fit_proportions([BASE] * 10, BASE)[0] == [1000] + [0] * 9
