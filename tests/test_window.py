@@ -88,3 +88,52 @@ def test_startup_warning_scope():
     )
     assert b"Matplotlib" not in result.stderr
     assert b"other warning" in result.stderr
+
+
+def test_library_add_filter_and_import(tmp_path, monkeypatch):
+    from app.ui import color_library_dialog as ui
+    app = QApplication.instance() or QApplication([])
+    first = dict(name="Охра", code="01", L=65, a=10, b=40, condition="D65/10")
+    other = dict(first, name="Слива", code="02", condition="D50/2")
+    dialog = ui.ColorLibraryDialog([first], (65, 10, 40), (45, -5, 6))
+    dialog.resize(700, 420)
+    dialog.show()
+    app.processEvents()
+    assert dialog.selected() == first
+    dialog.search.setText("нет такого")
+    assert not dialog.base.isEnabled() and dialog.selected() is None
+    form = ui.AddColor(dialog)
+    form.name.setText(first["name"])
+    form.code.setText(first["code"])
+    assert not form.save.isEnabled()
+    form.name.setText("Новый")
+    form.source.setCurrentIndex(1)
+    assert ui.lab(form.record()) == (45, -5, 6)
+    form.source.setCurrentIndex(2)
+    form.fields[1].setValue(-12.5)
+    assert form.record()["a"] == -12.5
+    assert form.save.isEnabled()
+    dialog.append([form.record()])
+    assert dialog.selected()["name"] == "Новый"
+    assert not dialog.search.text()
+
+    path = tmp_path / "import.csv"
+    ui.save_csv(path, [first, other, other])
+    monkeypatch.setattr(ui.QFileDialog, "getOpenFileName", lambda *args: (str(path), ""))
+    monkeypatch.setattr(ui.ImportReview, "exec", lambda self: self.reject())
+    dialog.import_file()
+    assert len(dialog.colors) == 2
+
+    def confirm(review):
+        assert review.new == [other]
+        return ui.QDialog.Accepted
+
+    monkeypatch.setattr(ui.ImportReview, "exec", confirm)
+    dialog.import_file()
+    assert len(dialog.colors) == 3 and dialog.selected() == other
+    assert not dialog.base.isEnabled()
+    assert not ui.ImportReview(dialog, path, [other]).confirm.isEnabled()
+    dialog.search.setText("Охра")
+    dialog.added.click()
+    assert dialog.selected_color == ("added", (65, 10, 40))
+    dialog.close()

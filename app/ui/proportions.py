@@ -1,52 +1,13 @@
 """Independent Lab target fitting workspace."""
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QDialog, QDialogButtonBox, QDoubleSpinBox, QHBoxLayout, QLabel,
-    QLineEdit, QListWidget, QPushButton, QScrollArea, QVBoxLayout, QWidget,
+    QDoubleSpinBox, QHBoxLayout, QLabel,
+    QLineEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 
-from app.core.color_library import search_colors
+from app.ui.color_library_dialog import ColorLibraryDialog
 from app.core.conversions import lab_to_srgb
 from app.core.mixing import fit_proportions
-
-
-def pick_color(parent, colors):
-    dialog = QDialog(parent)
-    dialog.setWindowTitle("Выбор из библиотеки")
-    dialog.resize(520, 460)
-    layout = QVBoxLayout(dialog)
-    search = QLineEdit()
-    search.setPlaceholderText("Название или код…")
-    items = QListWidget()
-    buttons = QDialogButtonBox()
-    choose = buttons.addButton("Выбрать", QDialogButtonBox.ButtonRole.AcceptRole)
-    buttons.addButton("Отмена", QDialogButtonBox.ButtonRole.RejectRole)
-    buttons.accepted.connect(dialog.accept)
-    buttons.rejected.connect(dialog.reject)
-    items.itemDoubleClicked.connect(dialog.accept)
-    for widget in (search, items, buttons):
-        layout.addWidget(widget)
-
-    def refresh():
-        matches = search_colors(colors, search.text())
-        items.clear()
-        for color in matches:
-            label = f"{color['name']}   {color['code']}    ·    Lab {color['L']}  {color['a']}  {color['b']}"
-            if not color.get("condition"):
-                label += "   ·   условия неизвестны"
-            items.addItem(label)
-        choose.setEnabled(bool(matches))
-        items.setCurrentRow(0)
-        if not matches:
-            items.addItem("Нет подходящих цветов. Проверьте поиск и режим измерения.")
-            items.item(0).setFlags(Qt.ItemFlag.NoItemFlags)
-
-    search.textChanged.connect(refresh)
-    refresh()
-    if dialog.exec() and items.currentRow() >= 0:
-        matches = search_colors(colors, search.text())
-        if matches:
-            return matches[items.currentRow()]
 
 
 class ColorRow(QWidget):
@@ -96,7 +57,9 @@ class ColorRow(QWidget):
         self.changed.emit()
 
     def pick(self):
-        color = pick_color(self, self.colors())
+        dialog = ColorLibraryDialog(self.colors(), None, None, self, picker=True,
+                                    condition="/".join(self.conditions.currentData()))
+        color = dialog.selected() if dialog.exec() else None
         if color is None:
             return
         self.name.setText(color["name"])
@@ -128,11 +91,14 @@ class ProportionsTab(QWidget):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         body = QWidget()
+        body.setStyleSheet("QWidget#rows { background: white; }")
+        body.setObjectName("rows")
         self.list_layout = QVBoxLayout(body)
         self.list_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
         scroll.setWidget(body)
         layout.addWidget(scroll, 1)
         self.calculate = QPushButton("Подобрать пропорции")
+        self.calculate.setObjectName("primary")
         self.calculate.clicked.connect(self.fit)
         self.result = QLabel()
         self.result.setWordWrap(True)
@@ -158,6 +124,7 @@ class ProportionsTab(QWidget):
         row.share.setMinimumWidth(65)
         row.share.setStyleSheet("font-weight: bold")
         row.remove = QPushButton("Удалить")
+        row.remove.setObjectName("danger")
         row.remove.clicked.connect(lambda: self.remove_row(row))
         row.layout_row.addWidget(row.share)
         row.layout_row.addWidget(row.remove)

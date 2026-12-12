@@ -6,7 +6,7 @@ from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QLabel, QPushButton, QVBoxLayout, QHBoxLayout,
     QGridLayout, QGroupBox, QDoubleSpinBox, QSlider, QSpinBox, QMessageBox,
-    QFrame, QTabWidget, QComboBox
+    QFrame, QScrollArea, QTabWidget, QComboBox
 )
 
 from app.core.conversions import lab_to_srgb, rgb_to_cmyk
@@ -15,6 +15,7 @@ from app.core.delta_e import delta_e_2000
 from app.core.color_analysis import analyze_change
 from app.ui.color_swatch import ColorSwatch
 from app.ui.lab_plot import LabPlot
+from app.ui.theme import STYLE
 from app.ui.proportions import ProportionsTab
 from app.ui.color_library_dialog import ColorLibraryDialog
 from app.core.color_library import library_path, open_library, save_json
@@ -55,9 +56,10 @@ class LabInput(QGroupBox):
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
+        self.setStyleSheet(STYLE)
         self.setWindowTitle("ColorMix Lab")
         self.resize(1120, 760)
-        self.setMinimumSize(900, 650)
+        self.setMinimumSize(780, 530)
 
         # Example values are explicitly generic working examples, not Pantone data.
         self.conditions = QComboBox()
@@ -84,7 +86,7 @@ class MainWindow(QMainWindow):
         self.proportion_slider.setValue(round(self.proportion_spin.value() * 10))
         self.proportion_spin.setKeyboardTracking(False)
         self.mix_warning = QLabel(
-            "Математическая интерполяция Lab; не моделирует физическое смешение пигментов."
+            "Линейная оценка Lab. Для печати нужна пробная выкраска."
         )
         self.mix_warning.setWordWrap(True)
         self.mix_warning.setStyleSheet("color: #555;")
@@ -92,9 +94,9 @@ class MainWindow(QMainWindow):
         self.delta_e_label = QLabel("ΔE00 —")
         self.chroma_label = QLabel("C*ab —")
         self.hue_label = QLabel("h°ab —")
-        self.cmyk_label = QLabel("CMYK результата —")
         self.gamut_label = QLabel("")
         self.nearest_label = QLabel("3 ближайших цвета библиотеки: —")
+        self.nearest_label.setTextFormat(Qt.PlainText)
         self.nearest_label.setWordWrap(True)
         self.gamut_label.setWordWrap(True)
         self.gamut_label.setStyleSheet("color: #9b4b00;")
@@ -117,6 +119,7 @@ class MainWindow(QMainWindow):
             self.library_path = None
 
         root = QWidget()
+        root.setObjectName("page")
         outer = QVBoxLayout(root)
         header = QHBoxLayout()
         title = QLabel("ColorMix Lab")
@@ -125,9 +128,11 @@ class MainWindow(QMainWindow):
         subtitle.setStyleSheet("color: #666;")
         header.addWidget(title)
         header.addSpacing(12)
+        self.subtitle = subtitle
         header.addWidget(subtitle)
         header.addStretch()
         library_button = QPushButton("Библиотека цветов…")
+        library_button.setObjectName("primary")
         library_button.setEnabled(self.library_path is not None)
         library_button.clicked.connect(self.open_color_library)
         header.addWidget(library_button)
@@ -137,7 +142,12 @@ class MainWindow(QMainWindow):
         self.tabs = QTabWidget()
         outer.addWidget(self.tabs)
         mixing = QWidget()
-        self.tabs.addTab(mixing, "Смешение")
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(mixing)
+        mixing.setObjectName("page")
+        scroll.setStyleSheet("QScrollArea {border: none}")
+        self.tabs.addTab(scroll, "Смешение")
         self.proportions = ProportionsTab(self.conditions, lambda: self._candidates)
         self.tabs.addTab(self.proportions, "Подбор пропорций")
         self.tabs.currentChanged.connect(lambda index: library_button.setVisible(index == 0))
@@ -145,59 +155,64 @@ class MainWindow(QMainWindow):
         outer.setContentsMargins(0, 0, 0, 0)
 
         inputs_row = QHBoxLayout()
-        inputs_row.addWidget(self.base_input)
-        inputs_row.addWidget(self.added_input)
+        inputs_row.addWidget(self.base_input, 1)
+        inputs_row.addWidget(self.added_input, 1)
         controls = QGroupBox("Доля добавления")
         control_layout = QVBoxLayout(controls)
-        control_layout.addWidget(QLabel("Ползунок: 0–100%"))
         control_layout.addWidget(self.proportion_slider)
         exact_row = QHBoxLayout()
-        exact_row.addWidget(QLabel("Точное значение:"))
+        exact_row.addWidget(QLabel("Доля от 0 до 100 %"))
         exact_row.addWidget(self.proportion_spin)
         control_layout.addLayout(exact_row)
         control_layout.addWidget(self.mix_warning)
-        inputs_row.addWidget(controls)
+        inputs_row.addWidget(controls, 2)
         outer.addLayout(inputs_row)
 
+        self.swatch_groups = QHBoxLayout()
         swatches = QHBoxLayout()
+        self.swatch_groups.addLayout(swatches, 1)
         swatches.addWidget(self.base_swatch)
         swatches.addWidget(self.added_swatch)
+        swatches.addWidget(self.result_swatch)
         nearest_box = QGroupBox("Ближайшие цвета библиотеки")
         nearest_layout = QHBoxLayout(nearest_box)
-        nearest_layout.setContentsMargins(4, 4, 4, 4)
+        nearest_layout.setContentsMargins(4, 8, 4, 4)
         nearest_layout.setSpacing(4)
         for swatch in self.nearest_swatches:
             swatch.setMinimumWidth(112)
             nearest_layout.addWidget(swatch)
-        swatches.addWidget(nearest_box, 2)
-        swatches.addWidget(self.result_swatch)
-        outer.addLayout(swatches)
+        self.swatch_groups.addWidget(nearest_box, 1)
+        outer.addLayout(self.swatch_groups)
 
         lower = QHBoxLayout()
         lower.addWidget(self.plot_tabs, 3)
         results_box = QGroupBox("Изменение относительно исходного цвета")
         results_layout = QVBoxLayout(results_box)
         self.delta_label.setStyleSheet("font-size: 15px; font-weight: 600;")
-        self.delta_e_label.setStyleSheet("font-size: 16px; font-weight: 600;")
+        self.delta_e_label.setStyleSheet("font-size: 16px; font-weight: 600; color: #086c62")
+        self.delta_label.setWordWrap(True)
+        self.delta_e_label.setWordWrap(True)
         results_layout.addWidget(self.delta_label)
         results_layout.addWidget(self.delta_e_label)
         results_layout.addWidget(self.chroma_label)
         results_layout.addWidget(self.hue_label)
-        results_layout.addWidget(self.cmyk_label)
-        cmyk_note = QLabel("* CMYK вычислен из экранного sRGB без ICC-профиля; для печатной краски это ориентир, не производственная рецептура.")
+        cmyk_note = QLabel("CMYK рассчитан из sRGB без ICC-профиля.")
         cmyk_note.setWordWrap(True)
         cmyk_note.setStyleSheet("color: #666; font-size: 11px;")
         results_layout.addWidget(cmyk_note)
         results_layout.addWidget(self.gamut_label)
         results_layout.addWidget(self.nearest_label)
-        copy_hex = QPushButton("Копировать HEX результата")
-        copy_rgb = QPushButton("Копировать RGB результата")
+        results_layout.setSpacing(5)
+        copy_hex = QPushButton("Копировать HEX")
+        copy_rgb = QPushButton("Копировать RGB")
         copy_hex.clicked.connect(self.copy_hex)
         copy_rgb.clicked.connect(self.copy_rgb)
-        results_layout.addWidget(copy_hex)
-        results_layout.addWidget(copy_rgb)
+        copy_actions = QHBoxLayout()
+        copy_actions.addWidget(copy_hex)
+        copy_actions.addWidget(copy_rgb)
+        results_layout.addLayout(copy_actions)
         results_layout.addStretch()
-        lower.addWidget(results_box, 1)
+        lower.addWidget(results_box, 2)
         outer.addLayout(lower, 1)
 
         self.setCentralWidget(root)
@@ -211,6 +226,19 @@ class MainWindow(QMainWindow):
         self._last_result_display = None
         self._refresh_library_cache()
         self.recalculate()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "swatch_groups"):
+            self.subtitle.setVisible(self.width() >= 930)
+            self._arrange_swatches()
+
+    def _arrange_swatches(self):
+        layout = self.swatch_groups
+        required = sum(layout.itemAt(i).minimumSize().width() for i in range(2))
+        direction = QHBoxLayout.Direction
+        layout.setDirection(direction.TopToBottom if self.width() < required + 46
+                            else direction.LeftToRight)
 
     def _slider_changed(self, value: int):
         self.proportion_spin.blockSignals(True)
@@ -256,7 +284,6 @@ class MainWindow(QMainWindow):
                 f"h°ab  {analysis['hue_reference']:.1f}° → {analysis['hue_sample']:.1f}°  "
                 f"(Δh {analysis['delta_hue']:+.1f}°)"
             )
-            self.cmyk_label.setText("CMYK указан под RGB в каждом поле цвета.")
             warnings = []
             if not base_display["in_gamut"]:
                 warnings.append("Исходный цвет вне охвата sRGB.")
@@ -276,6 +303,7 @@ class MainWindow(QMainWindow):
                 self.plot_3d.set_conditions(illuminant, observer)
                 self.plot_3d.update_colors(base, added, result, illuminant, observer)
             self._update_nearest_colors(result)
+            self._arrange_swatches()
             self._last_result_display = result_display
         except (ValueError, TypeError, ArithmeticError) as exc:
             self.gamut_label.setText(f"Не удалось рассчитать цвет: {exc}")
